@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>ECHO MAZE — Find Your Way by Sound</title>
+<meta name="description" content="A pitch-black maze. Ping to see. Reach the gold light before the hunter hears you.">
+<meta property="og:title" content="ECHO MAZE — Find Your Way by Sound">
+<meta property="og:description" content="A pitch-black maze. Ping to see. Reach the gold light before the hunter hears you.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://kurimob-cmd.github.io/EchoMaze/">
+<meta name="twitter:card" content="summary">
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{width:100%;height:100%;overflow:hidden;background:#000;color:#e0f7fa;
+    font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;user-select:none;-webkit-user-select:none;touch-action:none}
+  #cv{position:fixed;inset:0;display:block}
+  #hud{position:fixed;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:flex-start;
+    padding:12px 14px;pointer-events:none;z-index:5}
+  #title{font-size:15px;letter-spacing:.35em;color:#e0f7fa;text-shadow:0 0 12px rgba(128,222,234,.8)}
+  #title small{display:block;font-size:9px;letter-spacing:.25em;color:#5f7d84;margin-top:3px}
+  #stats{font-size:11px;letter-spacing:.15em;color:#8fb6bd;text-align:right;line-height:1.7}
+  #stats b{color:#ffd54f;font-weight:normal}
+  #bar{position:fixed;bottom:0;left:0;right:0;display:flex;justify-content:center;gap:8px;padding:14px;z-index:5}
+  button{background:rgba(10,25,30,.55);border:1px solid rgba(128,222,234,.35);color:#bfe9ef;
+    font-family:inherit;font-size:11px;letter-spacing:.2em;padding:9px 16px;border-radius:999px;cursor:pointer}
+  button:active{background:rgba(128,222,234,.25)}
+  button.on{border-color:#ffd54f;color:#ffd54f}
+  #prompt{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    pointer-events:none;z-index:4;text-align:center;transition:opacity .8s}
+  #prompt .big{font-size:clamp(15px,4.5vw,22px);letter-spacing:.4em;color:#e0f7fa;
+    text-shadow:0 0 18px rgba(128,222,234,.9);animation:pulse 2.2s ease-in-out infinite}
+  #prompt .sub{margin-top:14px;font-size:11px;letter-spacing:.25em;color:#6d8f96}
+  @keyframes pulse{0%,100%{opacity:.45}50%{opacity:1}}
+  #result{position:fixed;inset:0;background:rgba(0,0,0,.88);display:none;flex-direction:column;
+    align-items:center;justify-content:center;z-index:10;padding:18px}
+  #result h2{font-size:20px;letter-spacing:.4em;color:#ffd54f;text-shadow:0 0 16px rgba(255,213,79,.7);margin-bottom:6px}
+  #result .score{font-size:13px;letter-spacing:.2em;color:#bfe9ef;margin-bottom:14px}
+  #trace{max-width:min(92vw,560px);max-height:52vh;border:1px solid rgba(128,222,234,.25);border-radius:8px;background:#020608}
+  #result .row{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap;justify-content:center}
+  #flash{position:fixed;inset:0;background:#ff5252;opacity:0;pointer-events:none;z-index:8}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="hud">
+  <div id="title">ECHO MAZE<small>PING TO SEE</small></div>
+  <div id="stats"></div>
+</div>
+<div id="prompt">
+  <div class="big">[ TAP / SPACE TO PING ]</div>
+  <div class="sub">🎧 Best experienced with headphones</div>
+  <div class="sub" style="margin-top:8px">WASD / DRAG TO MOVE · HOLD = BIG PING</div>
+</div>
+<div id="bar">
+  <button id="btnDaily">DAILY</button>
+  <button id="btnRestart">RESTART</button>
+  <button id="btnSound">SOUND ON</button>
+  <button id="btnShare">SHARE</button>
+</div>
+<div id="result">
+  <h2>ESCAPED</h2>
+  <div class="score" id="scoreLine"></div>
+  <canvas id="trace" width="560" height="400"></canvas>
+  <div class="row">
+    <button id="btnPng">SAVE PNG</button>
+    <button id="btnX">POST TO 𝕏</button>
+    <button id="btnNext">NEXT MAZE →</button>
+  </div>
+</div>
+<div id="flash"></div>
+<script>
+'use strict';
+/* ============ ECHO MAZE — pure math & canvas, zero assets ============ */
+const SHARE_BASE = /itch\.(io|zone)/.test(location.hostname)
+  ? 'https://kurimob-cmd.github.io/EchoMaze/' : location.href.split('#')[0];
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+let VW=0, VH=0, DPR=1;
+function resize(){ DPR=Math.min(devicePixelRatio||1,2); VW=innerWidth; VH=innerHeight;
+  cv.width=VW*DPR; cv.height=VH*DPR; cv.style.width=VW+'px'; cv.style.height=VH+'px'; }
+addEventListener('resize',resize); resize();
+
+/* ---------- RNG ---------- */
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);
+  t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function hashStr(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)}return h>>>0}
+function todayStr(){const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+
+/* ---------- Maze ---------- */
+const CELL=52, WALL=1, GLASS=2;
+let grid=[], MW=0, MH=0, startPos={x:0,y:0}, goalPos={x:0,y:0};
+function genMaze(seed,cols,rows){
+  const rnd=mulberry32(seed);
+  MW=cols; MH=rows; grid=Array.from({length:MH},()=>Array(MW).fill(WALL));
+  const stack=[[1,1]]; grid[1][1]=0;
+  const dirs=[[2,0],[-2,0],[0,2],[0,-2]];
+  while(stack.length){
+    const [cx,cy]=stack[stack.length-1];
+    const opts=dirs.filter(([dx,dy])=>{const nx=cx+dx,ny=cy+dy;
+      return nx>0&&ny>0&&nx<MW-1&&ny<MH-1&&grid[ny][nx]===WALL});
+    if(!opts.length){stack.pop();continue}
+    const [dx,dy]=opts[(rnd()*opts.length)|0];
+    grid[cy+dy/2][cx+dx/2]=0; grid[cy+dy][cx+dx]=0; stack.push([cx+dx,cy+dy]);
+  }
+  // a few loops so chases aren't dead-end-only
+  for(let i=0;i<cols*rows/60;i++){
+    const x=1+((rnd()*(MW-2))|0), y=1+((rnd()*(MH-2))|0);
+    if(grid[y][x]===WALL && ((grid[y][x-1]===0&&grid[y][x+1]===0)||(grid[y-1][x]===0&&grid[y+1][x]===0))) grid[y][x]=0;
+  }
+  // glass walls: sound passes, you don't
+  let glass=0; const want=Math.max(2,(cols*rows/140)|0);
+  for(let tries=0;tries<400&&glass<want;tries++){
+    const x=1+((rnd()*(MW-2))|0), y=1+((rnd()*(MH-2))|0);
+    if(grid[y][x]===WALL && (grid[y][x-1]===0||grid[y][x+1]===0||grid[y-1][x]===0||grid[y+1][x]===0)){
+      grid[y][x]=GLASS; glass++;
+    }
+  }
+  startPos={x:1.5*CELL,y:1.5*CELL};
+  goalPos={x:(MW-1.5)*CELL,y:(MH-1.5)*CELL};
+  return rnd;
+}
+function tileAt(px,py){const x=Math.floor(px/CELL),y=Math.floor(py/CELL);
+  if(x<0||y<0||x>=MW||y>=MH)return WALL; return grid[y][x]}
+function collideCircle(p,r){
+  const x0=Math.floor((p.x-r)/CELL),x1=Math.floor((p.x+r)/CELL);
+  const y0=Math.floor((p.y-r)/CELL),y1=Math.floor((p.y+r)/CELL);
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+    if(x<0||y<0||x>=MW||y>=MH||grid[y][x]!==0){
+      const nx=Math.max(x*CELL,Math.min(p.x,(x+1)*CELL));
+      const ny=Math.max(y*CELL,Math.min(p.y,(y+1)*CELL));
+      const dx=p.x-nx,dy=p.y-ny;
+      if(dx*dx+dy*dy<r*r)return true;
+    }
+  }
+  return false;
+}
+function moveActor(p,dx,dy,r){
+  p.x+=dx; if(collideCircle(p,r))p.x-=dx;
+  p.y+=dy; if(collideCircle(p,r))p.y-=dy;
+}
+
+/* ---------- Audio ---------- */
+let AC=null, master=null, verb=null, soundOn=true;
+function audio(){
+  if(AC)return AC;
+  AC=new (window.AudioContext||window.webkitAudioContext)();
+  const comp=AC.createDynamicsCompressor();
+  comp.threshold.value=-16; comp.ratio.value=8; comp.connect(AC.destination);
+  master=AC.createGain(); master.gain.value=0.9; master.connect(comp);
+  verb=AC.createConvolver();
+  const len=AC.sampleRate*2.4, buf=AC.createBuffer(2,len,AC.sampleRate);
+  for(let c=0;c<2;c++){const d=buf.getChannelData(c);
+    for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/len,2.6);}
+  verb.buffer=buf;
+  const vg=AC.createGain(); vg.gain.value=0.55; verb.connect(vg); vg.connect(master);
+  return AC;
+}
+function tone(freq,dur,type,vol,when=0,slideTo=null,verbAmt=0.3){
+  if(!soundOn)return; audio(); if(AC.state==='suspended')AC.resume();
+  const t=AC.currentTime+when, o=AC.createOscillator(), g=AC.createGain();
+  o.type=type; o.frequency.setValueAtTime(freq,t);
+  if(slideTo)o.frequency.exponentialRampToValueAtTime(Math.max(20,slideTo),t+dur);
+  g.gain.setValueAtTime(0,t); g.gain.linearRampToValueAtTime(vol,t+0.008);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  o.connect(g); g.connect(master);
+  if(verbAmt>0){const s=AC.createGain();s.gain.value=verbAmt;g.connect(s);s.connect(verb);}
+  o.start(t); o.stop(t+dur+0.05);
+}
+function pingSound(big,avgDist){
+  // near walls: high & short echo. open space: low, deep reverb.
+  const f=big?880:1320;
+  tone(f,0.35,'sine',0.20,0,f*0.5,0.25);
+  const closeness=Math.max(0,Math.min(1,1-avgDist/650));
+  const echoDelay=0.06+ (1-closeness)*0.30;
+  const echoFreq=420+closeness*980;
+  const lp=closeness; // 1 = bright/short, 0 = deep/long
+  tone(echoFreq,0.25+ (1-lp)*0.9,'sine',0.10+closeness*0.08,echoDelay,echoFreq*0.7,0.35+(1-lp)*0.6);
+  tone(echoFreq*1.5,0.18+(1-lp)*0.5,'triangle',0.05,echoDelay*1.9,echoFreq,0.5);
+}
+function heartbeat(intensity){
+  tone(58,0.16,'sine',0.25*intensity,0,40,0.05);
+  tone(52,0.14,'sine',0.18*intensity,0.17,38,0.05);
+}
+
+/* ---------- Game state ---------- */
+const G={
+  mode:'normal', stage:1, seed:0, dailyDate:'',
+  player:{x:0,y:0,r:9}, enemies:[], points:[], rays:[],
+  pings:0, time:0, running:false, cleared:false, caught:0,
+  path:[], pingMarks:[], cooldownUntil:0, chargeStart:0, charging:false,
+  firstPing:false, invulnUntil:0, stepTimer:0, heartTimer:0, shake:0,
+};
+function stageSize(stage){
+  const cols=Math.min(31,13+stage*2), rows=Math.min(23,9+stage*2);
+  return [cols|1, rows|1];
+}
+function newGame(mode,stage,seed){
+  G.mode=mode; G.stage=stage; G.seed=seed>>>0;
+  const [cols,rows]= mode==='daily' ? [21,15] : stageSize(stage);
+  const rnd=genMaze(G.seed,cols,rows);
+  G.player.x=startPos.x; G.player.y=startPos.y;
+  G.points.length=0; G.rays.length=0; G.path=[{x:G.player.x,y:G.player.y}];
+  G.pingMarks=[]; G.pings=0; G.time=0; G.cleared=false; G.running=true;
+  G.cooldownUntil=0; G.invulnUntil=0; G.firstPing=false; G.caught=0;
+  document.getElementById('prompt').style.opacity=1;
+  document.getElementById('result').style.display='none';
+  // hunters from stage 3 (daily: 1)
+  const n = mode==='daily' ? 1 : (stage>=5?2:stage>=3?1:0);
+  G.enemies=[];
+  for(let i=0;i<n;i++){
+    let ex=goalPos.x,ey=goalPos.y,tries=0;
+    while(tries++<200){
+      const tx=1+((rnd()*(MW-2))|0), ty=1+((rnd()*(MH-2))|0);
+      if(grid[ty][tx]===0 && Math.hypot(tx*CELL-startPos.x,ty*CELL-startPos.y)>CELL*7){
+        ex=(tx+0.5)*CELL; ey=(ty+0.5)*CELL; break;
+      }
+    }
+    G.enemies.push({x:ex,y:ey,r:11,state:'patrol',tx:ex,ty:ey,dir:rnd()*Math.PI*2,
+      retarget:0,lit:0,chaseUntil:0,stuck:0,lx:ex,ly:ey});
+  }
+  updateStats(); updateDailyBtn();
+  const url=SHARE_BASE+'#s='+G.seed+'&st='+G.stage+(mode==='daily'?'&daily=1':'');
+  history.replaceState(null,'',url);
+}
+function updateDailyBtn(){
+  document.getElementById('btnDaily').classList.toggle('on',G.mode==='daily');
+  document.getElementById('btnDaily').textContent = G.mode==='daily' ? 'DAILY '+G.dailyDate.slice(5) : 'DAILY';
+}
+function updateStats(){
+  const label=G.mode==='daily'?'DAILY':'STAGE '+G.stage;
+  document.getElementById('stats').innerHTML=
+    label+'<br>TIME <b>'+G.time.toFixed(1)+'s</b> · PINGS <b>'+G.pings+'</b>'+
+    (G.enemies.length?'<br><span style="color:#ff8a80">● HUNTER ×'+G.enemies.length+'</span>':'');
+}
+
+/* ---------- Sonar ---------- */
+function firePing(big){
+  const now=performance.now()/1000;
+  if(now<G.cooldownUntil||G.cleared)return false;
+  G.cooldownUntil=now+(big?2.5:0.4);
+  G.pings++; G.pingMarks.push({x:G.player.x,y:G.player.y,big});
+  if(!G.firstPing){G.firstPing=true;document.getElementById('prompt').style.opacity=0;}
+  const radius=big?950:300, count=big?360:200, speed=560;
+  let distSum=0,distN=0;
+  for(let i=0;i<count;i++){
+    const a=(i/count)*Math.PI*2 + Math.random()*0.01;
+    G.rays.push({x:G.player.x,y:G.player.y,vx:Math.cos(a)*speed,vy:Math.sin(a)*speed,
+      left:radius,bounces:0,dim:1,glassSeen:false,originX:G.player.x,originY:G.player.y,big});
+  }
+  // estimate openness for echo sound: cast 24 probe rays instantly
+  for(let i=0;i<24;i++){
+    const a=i/24*Math.PI*2; let d=0,x=G.player.x,y=G.player.y;
+    while(d<radius){x+=Math.cos(a)*8;y+=Math.sin(a)*8;d+=8;
+      if(tileAt(x,y)===WALL)break;}
+    distSum+=d; distN++;
+  }
+  pingSound(big,distSum/Math.max(1,distN));
+  updateStats();
+  return true;
+}
+function microEcho(){
+  const count=40,speed=300;
+  for(let i=0;i<count;i++){
+    const a=i/count*Math.PI*2;
+    G.rays.push({x:G.player.x,y:G.player.y,vx:Math.cos(a)*speed,vy:Math.sin(a)*speed,
+      left:58,bounces:9,dim:0.35,glassSeen:false,micro:true});
+  }
+}
+function addPoint(x,y,color,size,life){
+  if(G.points.length>5000)G.points.splice(0,500);
+  G.points.push({x,y,color,size,life,max:life});
+}
+function stepRays(dt){
+  const stepLen=7;
+  for(let i=G.rays.length-1;i>=0;i--){
+    const r=G.rays[i];
+    let travel=Math.hypot(r.vx,r.vy)*dt;
+    while(travel>0){
+      const s=Math.min(stepLen,travel); travel-=s; r.left-=s;
+      const px=r.x,py=r.y;
+      const sp=Math.hypot(r.vx,r.vy);
+      r.x+=r.vx/sp*s; r.y+=r.vy/sp*s;
+      // goal shimmer
+      if(Math.hypot(r.x-goalPos.x,r.y-goalPos.y)<26 && Math.random()<0.5)
+        addPoint(r.x,r.y,'255,213,79',2.6,3.0);
+      // hunter lit + alerted
+      for(const e of G.enemies){
+        if(Math.hypot(r.x-e.x,r.y-e.y)<e.r+4){
+          e.lit=1;
+          addPoint(r.x,r.y,'255,82,82',2.8,2.8);
+          if(!r.micro && r.originX!==undefined){
+            e.state='chase'; e.tx=r.originX; e.ty=r.originY;
+            e.chaseUntil=performance.now()/1000+5;
+            tone(196,0.5,'sawtooth',0.05,0,98,0.4);
+          }
+        }
+      }
+      const t=tileAt(r.x,r.y);
+      if(t===GLASS && !r.glassSeen){
+        r.glassSeen=true;
+        addPoint(r.x,r.y,'79,195,247',2.2,2.6);
+        continue; // sound passes through glass
+      }
+      if(t===WALL){
+        addPoint(px,py, r.bounces>0?'140,200,215':'224,247,250',
+                 (r.micro?1.4:2.4)*r.dim, r.micro?0.9:2.5+Math.random()*0.5);
+        if(r.bounces>=1||r.micro){r.left=0;break;}
+        // reflect: figure out the normal
+        const hitX=tileAt(r.x,py)===WALL, hitY=tileAt(px,r.y)===WALL;
+        if(hitX&&!hitY)r.vx*=-1;
+        else if(hitY&&!hitX)r.vy*=-1;
+        else{r.vx*=-1;r.vy*=-1;}
+        r.x=px; r.y=py; r.bounces++; r.dim*=0.55; r.left*=0.6; r.glassSeen=false;
+      }
+      if(r.left<=0)break;
+    }
+    if(r.left<=0)G.rays.splice(i,1);
+  }
+}
+
+/* ---------- Input ---------- */
+const keys={};
+addEventListener('keydown',e=>{
+  if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code))e.preventDefault();
+  keys[e.code]=true;
+  if(e.code==='Space'&&!e.repeat)startCharge();
+});
+addEventListener('keyup',e=>{keys[e.code]=false; if(e.code==='Space')releaseCharge();});
+function startCharge(){ if(G.cleared)return; audio(); G.charging=true; G.chargeStart=performance.now(); }
+function releaseCharge(){
+  if(!G.charging)return; G.charging=false;
+  firePing(performance.now()-G.chargeStart>=260);
+}
+let joy={active:false,id:null,ox:0,oy:0,dx:0,dy:0};
+let pingTouchId=null;
+cv.addEventListener('pointerdown',e=>{
+  audio();
+  if(e.pointerType==='mouse'){startCharge();return;}
+  if(e.clientX<VW*0.45 && !joy.active){
+    joy={active:true,id:e.pointerId,ox:e.clientX,oy:e.clientY,dx:0,dy:0};
+  }else if(pingTouchId===null){pingTouchId=e.pointerId;startCharge();}
+});
+cv.addEventListener('pointermove',e=>{
+  if(joy.active&&e.pointerId===joy.id){
+    let dx=e.clientX-joy.ox, dy=e.clientY-joy.oy;
+    const m=Math.hypot(dx,dy); if(m>52){dx*=52/m;dy*=52/m;}
+    joy.dx=dx/52; joy.dy=dy/52;
+  }
+});
+function pointerEnd(e){
+  if(joy.active&&e.pointerId===joy.id){joy.active=false;joy.dx=joy.dy=0;}
+  if(e.pointerId===pingTouchId){pingTouchId=null;releaseCharge();}
+  if(e.pointerType==='mouse')releaseCharge();
+}
+cv.addEventListener('pointerup',pointerEnd);
+cv.addEventListener('pointercancel',pointerEnd);
+
+/* ---------- Enemies ---------- */
+function stepEnemies(dt){
+  const now=performance.now()/1000;
+  for(const e of G.enemies){
+    e.lit=Math.max(0,e.lit-dt*0.45);
+    if(e.state==='chase'&&now>e.chaseUntil)e.state='patrol';
+    let sp=e.state==='chase'?148:52, dx=0,dy=0;
+    if(e.state==='chase'){
+      dx=e.tx-e.x; dy=e.ty-e.y;
+      const m=Math.hypot(dx,dy);
+      if(m<14){e.state='patrol';}
+      else{dx/=m;dy/=m;}
+    }else{
+      e.retarget-=dt;
+      if(e.retarget<=0){e.dir=Math.random()*Math.PI*2;e.retarget=1.6+Math.random()*2;}
+      dx=Math.cos(e.dir); dy=Math.sin(e.dir);
+    }
+    const ox=e.x,oy=e.y;
+    moveActor(e,dx*sp*dt,dy*sp*dt,e.r);
+    if(Math.hypot(e.x-ox,e.y-oy)<sp*dt*0.25){
+      e.stuck+=dt;
+      if(e.stuck>0.35){e.dir=Math.random()*Math.PI*2;e.retarget=1.2;e.stuck=0;
+        if(e.state==='chase'){ // slide along wall toward target
+          const a=Math.atan2(e.ty-e.y,e.tx-e.x)+(Math.random()<0.5?1:-1)*Math.PI/2;
+          moveActor(e,Math.cos(a)*sp*dt*3,Math.sin(a)*sp*dt*3,e.r);
+        }}
+    }else e.stuck=0;
+    // catch
+    if(now>G.invulnUntil && Math.hypot(e.x-G.player.x,e.y-G.player.y)<e.r+G.player.r+2){
+      G.caught++; G.shake=1; G.invulnUntil=now+2;
+      const fl=document.getElementById('flash');
+      fl.style.transition='none'; fl.style.opacity=0.55;
+      requestAnimationFrame(()=>{fl.style.transition='opacity .7s';fl.style.opacity=0;});
+      tone(140,0.7,'sawtooth',0.16,0,55,0.5);
+      G.player.x=startPos.x; G.player.y=startPos.y;
+      e.state='patrol';
+      firePing(false);
+    }
+  }
+}
+
+/* ---------- Main loop ---------- */
+let lastT=performance.now(), statTimer=0;
+function frame(nowMs){
+  requestAnimationFrame(frame);
+  let dt=Math.min(0.05,(nowMs-lastT)/1000); lastT=nowMs;
+  if(G.running&&!G.cleared){
+    G.time+=dt;
+    let mx=0,my=0;
+    if(keys.KeyA||keys.ArrowLeft)mx-=1;
+    if(keys.KeyD||keys.ArrowRight)mx+=1;
+    if(keys.KeyW||keys.ArrowUp)my-=1;
+    if(keys.KeyS||keys.ArrowDown)my+=1;
+    if(joy.active){mx+=joy.dx;my+=joy.dy;}
+    const m=Math.hypot(mx,my);
+    if(m>0.12){
+      const sp=178*Math.min(1,m);
+      moveActor(G.player,mx/m*sp*dt,my/m*sp*dt,G.player.r);
+      G.stepTimer-=dt;
+      if(G.stepTimer<=0){G.stepTimer=0.38;microEcho();
+        tone(90+Math.random()*30,0.07,'sine',0.035,0,60,0.15);}
+      const lp=G.path[G.path.length-1];
+      if(Math.hypot(G.player.x-lp.x,G.player.y-lp.y)>14)G.path.push({x:G.player.x,y:G.player.y});
+    }
+    stepEnemies(dt);
+    // heartbeat
+    let nearest=1e9;
+    for(const e of G.enemies)nearest=Math.min(nearest,Math.hypot(e.x-G.player.x,e.y-G.player.y));
+    if(nearest<300){
+      G.heartTimer-=dt;
+      const interval=0.45+ (nearest/300)*0.75;
+      if(G.heartTimer<=0){G.heartTimer=interval;heartbeat(1-nearest/300*0.7);}
+    }
+    if(Math.hypot(G.player.x-goalPos.x,G.player.y-goalPos.y)<24)clearStage();
+    statTimer-=dt; if(statTimer<=0){statTimer=0.25;updateStats();}
+  }
+  stepRays(dt);
+  for(let i=G.points.length-1;i>=0;i--){
+    G.points[i].life-=dt;
+    if(G.points[i].life<=0)G.points.splice(i,1);
+  }
+  G.shake=Math.max(0,G.shake-dt*2.2);
+  draw(nowMs/1000);
+}
+function draw(t){
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  ctx.fillStyle='#000'; ctx.fillRect(0,0,VW,VH);
+  const camX=G.player.x-VW/2+(Math.random()-0.5)*G.shake*14;
+  const camY=G.player.y-VH/2+(Math.random()-0.5)*G.shake*14;
+  // goal faint pulse
+  const gp=0.10+0.08*Math.sin(t*2.4);
+  const gx=goalPos.x-camX, gy=goalPos.y-camY;
+  const grad=ctx.createRadialGradient(gx,gy,0,gx,gy,64);
+  grad.addColorStop(0,'rgba(255,213,79,'+(gp+0.12)+')');
+  grad.addColorStop(1,'rgba(255,213,79,0)');
+  ctx.fillStyle=grad; ctx.beginPath(); ctx.arc(gx,gy,64,0,7); ctx.fill();
+  ctx.fillStyle='rgba(255,213,79,'+(0.35+0.3*Math.sin(t*2.4))+')';
+  ctx.beginPath(); ctx.arc(gx,gy,4,0,7); ctx.fill();
+  // echo points
+  for(const p of G.points){
+    const a=Math.pow(p.life/p.max,1.4);
+    ctx.fillStyle='rgba('+p.color+','+(a*0.9)+')';
+    ctx.beginPath(); ctx.arc(p.x-camX,p.y-camY,p.size*(0.6+a*0.7),0,7); ctx.fill();
+  }
+  // rays in flight (faint heads)
+  ctx.fillStyle='rgba(180,235,245,0.5)';
+  for(const r of G.rays){
+    if(r.micro)continue;
+    ctx.beginPath(); ctx.arc(r.x-camX,r.y-camY,1.3,0,7); ctx.fill();
+  }
+  // hunters (only when lit)
+  for(const e of G.enemies){
+    if(e.lit<=0.02)continue;
+    const ex=e.x-camX,ey=e.y-camY;
+    const g2=ctx.createRadialGradient(ex,ey,0,ex,ey,44);
+    g2.addColorStop(0,'rgba(255,82,82,'+(e.lit*0.55)+')');
+    g2.addColorStop(1,'rgba(255,82,82,0)');
+    ctx.fillStyle=g2; ctx.beginPath(); ctx.arc(ex,ey,44,0,7); ctx.fill();
+    ctx.fillStyle='rgba(255,82,82,'+e.lit+')';
+    ctx.beginPath(); ctx.arc(ex,ey,5,0,7); ctx.fill();
+  }
+  // player
+  const px=G.player.x-camX, py=G.player.y-camY;
+  const invuln=performance.now()/1000<G.invulnUntil;
+  const pg=ctx.createRadialGradient(px,py,0,px,py,30);
+  pg.addColorStop(0,'rgba(224,247,250,0.35)'); pg.addColorStop(1,'rgba(224,247,250,0)');
+  ctx.fillStyle=pg; ctx.beginPath(); ctx.arc(px,py,30,0,7); ctx.fill();
+  ctx.fillStyle=invuln&&Math.sin(t*18)>0?'rgba(255,213,79,0.9)':'#ffffff';
+  ctx.beginPath(); ctx.arc(px,py,4.5,0,7); ctx.fill();
+  // charge ring
+  if(G.charging){
+    const held=Math.min(1,(performance.now()-G.chargeStart)/700);
+    ctx.strokeStyle=held>=0.37?'rgba(255,213,79,0.9)':'rgba(128,222,234,0.8)';
+    ctx.lineWidth=2;
+    ctx.beginPath(); ctx.arc(px,py,14+held*26,-Math.PI/2,-Math.PI/2+held*Math.PI*2); ctx.stroke();
+  }
+  // joystick
+  if(joy.active){
+    ctx.strokeStyle='rgba(128,222,234,0.35)'; ctx.lineWidth=1.5;
+    ctx.beginPath(); ctx.arc(joy.ox,joy.oy,52,0,7); ctx.stroke();
+    ctx.fillStyle='rgba(128,222,234,0.5)';
+    ctx.beginPath(); ctx.arc(joy.ox+joy.dx*52,joy.oy+joy.dy*52,20,0,7); ctx.fill();
+  }
+}
+
+/* ---------- Clear / trace map ---------- */
+function clearStage(){
+  G.cleared=true;
+  tone(523,0.5,'sine',0.16,0,null,0.6);
+  tone(659,0.5,'sine',0.16,0.14,null,0.6);
+  tone(784,0.9,'sine',0.18,0.28,null,0.8);
+  tone(1047,1.2,'sine',0.14,0.42,null,0.9);
+  document.getElementById('scoreLine').textContent=
+    (G.mode==='daily'?'DAILY '+G.dailyDate:'STAGE '+G.stage)+
+    ' · TIME: '+G.time.toFixed(1)+'s / PINGS: '+G.pings+(G.caught?' / CAUGHT: '+G.caught:'');
+  drawTrace(document.getElementById('trace'));
+  document.getElementById('result').style.display='flex';
+  updateStats();
+}
+function drawTrace(c){
+  const g=c.getContext('2d'), W=c.width,H=c.height;
+  g.fillStyle='#020608'; g.fillRect(0,0,W,H);
+  const sc=Math.min((W-30)/(MW*CELL),(H-30)/(MH*CELL));
+  const ox=(W-MW*CELL*sc)/2, oy=(H-MH*CELL*sc)/2;
+  const X=v=>ox+v*sc, Y=v=>oy+v*sc;
+  for(let y=0;y<MH;y++)for(let x=0;x<MW;x++){
+    if(grid[y][x]===WALL){g.fillStyle='rgba(224,247,250,0.85)';
+      g.fillRect(X(x*CELL),Y(y*CELL),CELL*sc,CELL*sc);}
+    else if(grid[y][x]===GLASS){g.fillStyle='rgba(79,195,247,0.8)';
+      g.fillRect(X(x*CELL),Y(y*CELL),CELL*sc,CELL*sc);}
+  }
+  // ping marks
+  for(const p of G.pingMarks){
+    g.strokeStyle=p.big?'rgba(255,213,79,0.75)':'rgba(128,222,234,0.55)';
+    g.lineWidth=1.2;
+    g.beginPath(); g.arc(X(p.x),Y(p.y),p.big?11:6,0,7); g.stroke();
+  }
+  // path
+  g.strokeStyle='#ffd54f'; g.lineWidth=2.4; g.lineJoin='round';
+  g.beginPath();
+  G.path.forEach((p,i)=>i?g.lineTo(X(p.x),Y(p.y)):g.moveTo(X(p.x),Y(p.y)));
+  g.lineTo(X(G.player.x),Y(G.player.y)); g.stroke();
+  g.fillStyle='#fff'; g.beginPath(); g.arc(X(startPos.x),Y(startPos.y),4,0,7); g.fill();
+  g.fillStyle='#ffd54f'; g.beginPath(); g.arc(X(goalPos.x),Y(goalPos.y),6,0,7); g.fill();
+}
+function savePng(){
+  const c=document.createElement('canvas'); c.width=1080; c.height=1350;
+  const g=c.getContext('2d');
+  g.fillStyle='#000'; g.fillRect(0,0,1080,1350);
+  g.fillStyle='#e0f7fa'; g.textAlign='center';
+  g.font='64px monospace'; g.fillText('ECHO MAZE',540,130);
+  g.font='30px monospace'; g.fillStyle='#8fb6bd';
+  g.fillText(document.getElementById('scoreLine').textContent,540,195);
+  const t=document.createElement('canvas'); t.width=980; t.height=760;
+  drawTrace(t); g.drawImage(t,50,250);
+  g.font='26px monospace'; g.fillStyle='#5f7d84';
+  g.fillText('kurimob-cmd.github.io/EchoMaze',540,1240);
+  const a=document.createElement('a');
+  a.download='echo-maze.png'; a.href=c.toDataURL('image/png'); a.click();
+}
+function shareUrl(){return SHARE_BASE+'#s='+G.seed+'&st='+G.stage+(G.mode==='daily'?'&daily=1':'')}
+function shareText(){
+  return 'I escaped the pitch-black ECHO MAZE in '+G.time.toFixed(1)+'s with '+G.pings+
+    ' pings. Ping to see — can you? '+shareUrl();
+}
+
+/* ---------- Buttons ---------- */
+document.getElementById('btnDaily').onclick=()=>{
+  audio();
+  if(G.mode==='daily'){newGame('normal',1,(Math.random()*1e9)|0);}
+  else{G.dailyDate=todayStr();newGame('daily',1,hashStr('echo-'+G.dailyDate));}
+};
+document.getElementById('btnRestart').onclick=()=>{audio();newGame(G.mode,G.stage,G.seed);};
+document.getElementById('btnSound').onclick=e=>{
+  soundOn=!soundOn; e.target.textContent=soundOn?'SOUND ON':'SOUND OFF';
+  if(soundOn)audio();
+};
+document.getElementById('btnShare').onclick=async()=>{
+  const url=shareUrl();
+  try{await navigator.clipboard.writeText(url);
+    document.getElementById('btnShare').textContent='COPIED!';
+    setTimeout(()=>document.getElementById('btnShare').textContent='SHARE',1400);
+  }catch(e){prompt('Copy this link:',url);}
+};
+document.getElementById('btnPng').onclick=savePng;
+document.getElementById('btnX').onclick=()=>{
+  open('https://twitter.com/intent/tweet?text='+encodeURIComponent(shareText()),'_blank');
+};
+document.getElementById('btnNext').onclick=()=>{
+  if(G.mode==='daily')newGame('normal',1,(Math.random()*1e9)|0);
+  else newGame('normal',G.stage+1,(Math.random()*1e9)|0);
+};
+
+/* ---------- Boot ---------- */
+(function boot(){
+  const h=new URLSearchParams(location.hash.slice(1));
+  const seed=h.get('s'), st=parseInt(h.get('st')||'1',10)||1;
+  if(h.get('daily')){G.dailyDate=todayStr();newGame('daily',1,hashStr('echo-'+G.dailyDate));}
+  else newGame('normal',Math.max(1,st),seed?parseInt(seed,10):(Math.random()*1e9)|0);
+  requestAnimationFrame(frame);
+})();
+/* test hooks */
+window.__echo={G,firePing,newGame,grid:()=>grid,goal:()=>goalPos,start:()=>startPos,
+  hashStr,todayStr,tileAt};
+</script>
+<!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "6eab04615e0d4e8c944a2d7a89e90d4f"}'></script><!-- End Cloudflare Web Analytics -->
+</body>
+</html>
