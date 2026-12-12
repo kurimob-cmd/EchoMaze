@@ -13,16 +13,17 @@
 <style>
   *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   html,body{width:100%;height:100%;overflow:hidden;background:#000;color:#e0f7fa;
-    font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;user-select:none;-webkit-user-select:none;touch-action:none}
-  #cv{position:fixed;inset:0;display:block}
+    font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;user-select:none;-webkit-user-select:none;
+    touch-action:none;-webkit-touch-callout:none;overscroll-behavior:none}
+  #cv{position:fixed;inset:0;display:block;touch-action:none}
   #hud{position:fixed;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:flex-start;
     padding:12px 14px;pointer-events:none;z-index:5}
   #title{font-size:15px;letter-spacing:.35em;color:#e0f7fa;text-shadow:0 0 12px rgba(128,222,234,.8)}
   #title small{display:block;font-size:9px;letter-spacing:.25em;color:#5f7d84;margin-top:3px}
   #stats{font-size:11px;letter-spacing:.15em;color:#8fb6bd;text-align:right;line-height:1.7}
   #stats b{color:#ffd54f;font-weight:normal}
-  #bar{position:fixed;bottom:0;left:0;right:0;display:flex;justify-content:center;gap:8px;padding:14px;z-index:5}
-  button{background:rgba(10,25,30,.55);border:1px solid rgba(128,222,234,.35);color:#bfe9ef;
+  #bar{position:fixed;bottom:0;left:0;right:0;display:flex;justify-content:center;gap:8px;padding:14px;z-index:5;pointer-events:none}
+  button{background:rgba(10,25,30,.55);border:1px solid rgba(128,222,234,.35);color:#bfe9ef;pointer-events:auto;
     font-family:inherit;font-size:11px;letter-spacing:.2em;padding:9px 16px;border-radius:999px;cursor:pointer}
   button:active{background:rgba(128,222,234,.25)}
   button.on{border-color:#ffd54f;color:#ffd54f}
@@ -50,7 +51,7 @@
 <div id="prompt">
   <div class="big">[ TAP / SPACE TO PING ]</div>
   <div class="sub">🎧 Best experienced with headphones</div>
-  <div class="sub" style="margin-top:8px">WASD / DRAG TO MOVE · HOLD = BIG PING</div>
+  <div class="sub" style="margin-top:8px">DRAG = MOVE · TAP = PING · HOLD = BIG PING</div>
 </div>
 <div id="bar">
   <button id="btnDaily">DAILY</button>
@@ -331,29 +332,80 @@ function releaseCharge(){
   if(!G.charging)return; G.charging=false;
   firePing(performance.now()-G.chargeStart>=260);
 }
+/* Touch model: left half drag = floating joystick (move).
+   Right half tap = whisper ping, hold = big ping.
+   A right-side drag that starts moving quickly converts to the joystick,
+   so dragging anywhere moves; only a still tap/hold pings.
+   A second finger while moving pings, and vice versa. */
+const JOY_R=56;
+const IS_TOUCH=matchMedia('(pointer:coarse)').matches||'ontouchstart' in window;
 let joy={active:false,id:null,ox:0,oy:0,dx:0,dy:0};
-let pingTouchId=null;
+let pingTouch=null; // {id,sx,sy,t0,locked}
+function joyStart(id,x,y){joy={active:true,id,ox:x,oy:y,dx:0,dy:0};}
+function joyMove(x,y){
+  let dx=x-joy.ox, dy=y-joy.oy;
+  const m=Math.hypot(dx,dy);
+  if(m>JOY_R){ // origin follows the thumb so it never runs out of room
+    joy.ox+=dx*(1-JOY_R/m); joy.oy+=dy*(1-JOY_R/m);
+    dx=x-joy.ox; dy=y-joy.oy;
+  }
+  const mag=Math.min(1,Math.hypot(dx,dy)/JOY_R);
+  const scaled=mag<0.12?0:(mag-0.12)/0.88; // deadzone, then rescale
+  const a=Math.atan2(dy,dx);
+  joy.dx=Math.cos(a)*scaled; joy.dy=Math.sin(a)*scaled;
+}
 cv.addEventListener('pointerdown',e=>{
-  audio();
-  if(e.pointerType==='mouse'){startCharge();return;}
-  if(e.clientX<VW*0.45 && !joy.active){
-    joy={active:true,id:e.pointerId,ox:e.clientX,oy:e.clientY,dx:0,dy:0};
-  }else if(pingTouchId===null){pingTouchId=e.pointerId;startCharge();}
+  e.preventDefault(); audio();
+  try{cv.setPointerCapture(e.pointerId);}catch(_){}
+  if(e.pointerType!=='mouse' && !joy.active && e.clientX<VW*0.55){
+    joyStart(e.pointerId,e.clientX,e.clientY);
+  }else if(!pingTouch){
+    pingTouch={id:e.pointerId,sx:e.clientX,sy:e.clientY,t0:performance.now(),locked:false};
+    startCharge();
+  }else if(!joy.active){
+    joyStart(e.pointerId,e.clientX,e.clientY);
+  }
 });
-cv.addEventListener('pointermove',e=>{
-  if(joy.active&&e.pointerId===joy.id){
-    let dx=e.clientX-joy.ox, dy=e.clientY-joy.oy;
-    const m=Math.hypot(dx,dy); if(m>52){dx*=52/m;dy*=52/m;}
-    joy.dx=dx/52; joy.dy=dy/52;
+/* A drag that starts on a menu button still moves: only a still tap clicks. */
+let btnDrag=null, suppressClickUntil=0;
+document.addEventListener('pointerdown',e=>{
+  if(e.target.closest&&e.target.closest('#bar button'))
+    btnDrag={id:e.pointerId,sx:e.clientX,sy:e.clientY};
+},true);
+document.addEventListener('click',e=>{
+  if(performance.now()<suppressClickUntil){e.preventDefault();e.stopPropagation();}
+},true);
+addEventListener('pointermove',e=>{
+  if(btnDrag&&e.pointerId===btnDrag.id&&!joy.active&&
+     Math.hypot(e.clientX-btnDrag.sx,e.clientY-btnDrag.sy)>26){
+    joyStart(e.pointerId,btnDrag.sx,btnDrag.sy);
+    joy.fromButton=true; btnDrag=null;
+  }
+  if(joy.active&&e.pointerId===joy.id){e.preventDefault();joyMove(e.clientX,e.clientY);return;}
+  if(pingTouch&&e.pointerId===pingTouch.id&&!pingTouch.locked){
+    const held=performance.now()-pingTouch.t0;
+    const dist=Math.hypot(e.clientX-pingTouch.sx,e.clientY-pingTouch.sy);
+    if(held>=300)pingTouch.locked=true; // still hold = big ping charge
+    else if(dist>26&&!joy.active){ // it's a drag: become the joystick
+      G.charging=false;
+      joyStart(e.pointerId,pingTouch.sx,pingTouch.sy);
+      joyMove(e.clientX,e.clientY);
+      pingTouch=null;
+    }
   }
 });
 function pointerEnd(e){
-  if(joy.active&&e.pointerId===joy.id){joy.active=false;joy.dx=joy.dy=0;}
-  if(e.pointerId===pingTouchId){pingTouchId=null;releaseCharge();}
-  if(e.pointerType==='mouse')releaseCharge();
+  if(btnDrag&&e.pointerId===btnDrag.id)btnDrag=null;
+  if(joy.active&&e.pointerId===joy.id){
+    if(joy.fromButton)suppressClickUntil=performance.now()+400;
+    joy.active=false;joy.dx=joy.dy=0;
+  }
+  if(pingTouch&&e.pointerId===pingTouch.id){pingTouch=null;releaseCharge();}
 }
-cv.addEventListener('pointerup',pointerEnd);
-cv.addEventListener('pointercancel',pointerEnd);
+addEventListener('pointerup',pointerEnd);
+addEventListener('pointercancel',pointerEnd);
+document.addEventListener('contextmenu',e=>e.preventDefault());
+document.addEventListener('gesturestart',e=>e.preventDefault());
 
 /* ---------- Enemies ---------- */
 function stepEnemies(dt){
@@ -410,7 +462,7 @@ function frame(nowMs){
     if(keys.KeyS||keys.ArrowDown)my+=1;
     if(joy.active){mx+=joy.dx;my+=joy.dy;}
     const m=Math.hypot(mx,my);
-    if(m>0.12){
+    if(m>0.05){
       const sp=178*Math.min(1,m);
       moveActor(G.player,mx/m*sp*dt,my/m*sp*dt,G.player.r);
       G.stepTimer-=dt;
@@ -491,12 +543,34 @@ function draw(t){
     ctx.lineWidth=2;
     ctx.beginPath(); ctx.arc(px,py,14+held*26,-Math.PI/2,-Math.PI/2+held*Math.PI*2); ctx.stroke();
   }
+  // touch guides: faint MOVE / PING pads so the controls are discoverable
+  if(IS_TOUCH && !G.cleared){
+    const gy=VH-146;
+    ctx.lineWidth=1.5; ctx.textAlign='center';
+    ctx.font='10px ui-monospace,monospace';
+    if(!joy.active){
+      ctx.strokeStyle='rgba(128,222,234,0.28)';
+      ctx.beginPath(); ctx.arc(84,gy,44,0,7); ctx.stroke();
+      ctx.fillStyle='rgba(128,222,234,0.22)';
+      ctx.beginPath(); ctx.arc(84,gy,17,0,7); ctx.fill();
+      ctx.fillStyle='rgba(128,222,234,0.55)';
+      ctx.fillText('DRAG · MOVE',84,gy+62);
+    }
+    if(!pingTouch){
+      ctx.strokeStyle='rgba(255,213,79,0.30)';
+      ctx.beginPath(); ctx.arc(VW-84,gy,36,0,7); ctx.stroke();
+      ctx.fillStyle='rgba(255,213,79,0.55)';
+      ctx.fillText('TAP · PING',VW-84,gy+54);
+      ctx.fillStyle='rgba(255,213,79,0.38)';
+      ctx.fillText('HOLD = BIG',VW-84,gy+68);
+    }
+  }
   // joystick
   if(joy.active){
-    ctx.strokeStyle='rgba(128,222,234,0.35)'; ctx.lineWidth=1.5;
-    ctx.beginPath(); ctx.arc(joy.ox,joy.oy,52,0,7); ctx.stroke();
-    ctx.fillStyle='rgba(128,222,234,0.5)';
-    ctx.beginPath(); ctx.arc(joy.ox+joy.dx*52,joy.oy+joy.dy*52,20,0,7); ctx.fill();
+    ctx.strokeStyle='rgba(128,222,234,0.45)'; ctx.lineWidth=1.5;
+    ctx.beginPath(); ctx.arc(joy.ox,joy.oy,JOY_R,0,7); ctx.stroke();
+    ctx.fillStyle='rgba(128,222,234,0.55)';
+    ctx.beginPath(); ctx.arc(joy.ox+joy.dx*JOY_R,joy.oy+joy.dy*JOY_R,21,0,7); ctx.fill();
   }
 }
 
