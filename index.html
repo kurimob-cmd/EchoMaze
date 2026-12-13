@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>ECHO MAZE — Find Your Way by Sound</title>
 <meta name="description" content="A pitch-black maze. Ping to see. Reach the gold light before the hunter hears you.">
 <meta property="og:title" content="ECHO MAZE — Find Your Way by Sound">
@@ -40,10 +40,17 @@
   #trace{max-width:min(92vw,560px);max-height:52vh;border:1px solid rgba(128,222,234,.25);border-radius:8px;background:#020608}
   #result .row{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap;justify-content:center}
   #flash{position:fixed;inset:0;background:#ff5252;opacity:0;pointer-events:none;z-index:8}
+button{min-height:44px;min-width:44px;font-size:12px;padding:9px 12px;letter-spacing:.12em}
+#bar{gap:8px}
+#stats{font-size:12px;color:#a8ccd4}
+#title small{font-size:11px;color:#93b3ba}
+#prompt .sub{font-size:12px;color:#93b3ba}
+:focus-visible{outline:3px solid #ffd54f;outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}#flash{display:none}}
 </style>
 </head>
 <body>
-<canvas id="cv"></canvas>
+<canvas id="cv" role="img" aria-label="Echo maze game screen: ping to reveal the maze by sound"></canvas>
 <div id="hud">
   <div id="title">ECHO MAZE<small>PING TO SEE</small></div>
   <div id="stats"></div>
@@ -54,15 +61,15 @@
   <div class="sub" style="margin-top:8px">DRAG = MOVE · TAP = PING · HOLD = BIG PING</div>
 </div>
 <div id="bar">
-  <button id="btnDaily">DAILY</button>
+  <button id="btnDaily" aria-pressed="false">DAILY</button>
   <button id="btnRestart">RESTART</button>
-  <button id="btnSound">SOUND ON</button>
+  <button id="btnSound" aria-pressed="true">SOUND ON</button>
   <button id="btnShare">SHARE</button>
 </div>
 <div id="result">
   <h2>ESCAPED</h2>
-  <div class="score" id="scoreLine"></div>
-  <canvas id="trace" width="560" height="400"></canvas>
+  <div class="score" id="scoreLine" aria-live="polite"></div>
+  <canvas id="trace" width="560" height="400" role="img" aria-label="Your route through the maze"></canvas>
   <div class="row">
     <button id="btnPng">SAVE PNG</button>
     <button id="btnX">POST TO 𝕏</button>
@@ -225,6 +232,7 @@ function newGame(mode,stage,seed){
 }
 function updateDailyBtn(){
   document.getElementById('btnDaily').classList.toggle('on',G.mode==='daily');
+  document.getElementById('btnDaily').setAttribute('aria-pressed',G.mode==='daily');
   document.getElementById('btnDaily').textContent = G.mode==='daily' ? 'DAILY '+G.dailyDate.slice(5) : 'DAILY';
 }
 function updateStats(){
@@ -436,7 +444,7 @@ function stepEnemies(dt){
     }else e.stuck=0;
     // catch
     if(now>G.invulnUntil && Math.hypot(e.x-G.player.x,e.y-G.player.y)<e.r+G.player.r+2){
-      G.caught++; G.shake=1; G.invulnUntil=now+2;
+      G.caught++; G.shake=matchMedia('(prefers-reduced-motion: reduce)').matches?0:1; G.invulnUntil=now+2;
       const fl=document.getElementById('flash');
       fl.style.transition='none'; fl.style.opacity=0.55;
       requestAnimationFrame(()=>{fl.style.transition='opacity .7s';fl.style.opacity=0;});
@@ -643,7 +651,7 @@ document.getElementById('btnDaily').onclick=()=>{
 };
 document.getElementById('btnRestart').onclick=()=>{audio();newGame(G.mode,G.stage,G.seed);};
 document.getElementById('btnSound').onclick=e=>{
-  soundOn=!soundOn; e.target.textContent=soundOn?'SOUND ON':'SOUND OFF';
+  soundOn=!soundOn; e.target.textContent=soundOn?'SOUND ON':'SOUND OFF'; e.target.setAttribute('aria-pressed',soundOn);
   if(soundOn)audio();
 };
 document.getElementById('btnShare').onclick=async()=>{
